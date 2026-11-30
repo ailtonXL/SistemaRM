@@ -1,0 +1,16 @@
+{% extends "email/_base.html" %}
+{% block corpo %}
+{% set aprovada = rm.status == 'aprovada' %}
+<p style="font-size:15px;margin:0 0 6px;">Olá, {{ rm.solicitante.split(' ')[0] }}.</p>
+<p style="font-size:15px;margin:0 0 14px;line-height:1.5;">Sua requisição foi analisada por <strong>{{ rm.aprovador }}</strong>.</p>
+<div style="display:inline-block;padding:8px 14px;border-radius:6px;font-weight:700;font-size:14px;
+            background:{{ '#e3f4ea' if aprovada else '#fde8e7' }};color:{{ '#1f7a4d' if aprovada else '#b42318' }};">
+  {{ 'APROVADA' if aprovada else 'REPROVADA' }}
+</div>
+{% if not aprovada and rm.motivo_reprovacao %}
+<p style="font-size:14px;margin:14px 0 0;line-height:1.5;"><strong>Motivo:</strong> {{ rm.motivo_reprovacao }}</p>
+{% endif %}
+{% endblock %}
+{% block acao %}
+<p style="font-size:13px;margin:22px 0 0;"><a href="{{ base_url }}/" style="color:#1d3b53;">Acompanhar no Sistema de RM</a></p>
+{% endblock %}

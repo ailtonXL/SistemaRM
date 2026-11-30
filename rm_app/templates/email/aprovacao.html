@@ -1,0 +1,16 @@
+{% extends "email/_base.html" %}
+{% block corpo %}
+<p style="font-size:15px;margin:0 0 6px;">Olá, {{ gestor.nome.split(' ')[0] }}.</p>
+<p style="font-size:15px;margin:0;line-height:1.5;"><strong>{{ rm.solicitante }}</strong> abriu uma nova requisição com {{ rm.itens|length }} item(ns) e aguarda sua análise.</p>
+{% endblock %}
+{% block acao %}
+<table role="presentation" cellspacing="0" cellpadding="0" style="margin:26px 0 8px;">
+  <tr><td style="background:#1f7a4d;border-radius:6px;">
+    <a href="{{ link }}" style="display:inline-block;padding:13px 26px;color:#ffffff;font-weight:700;font-size:15px;text-decoration:none;">Analisar e Autorizar RM</a>
+  </td></tr>
+</table>
+<p style="font-size:12px;color:#7b8794;margin:8px 0 0;line-height:1.5;">
+  O link é pessoal, vale por {{ validade }} horas e só pode ser usado uma vez.
+  Depois disso, analise a RM pela aba <em>Aprovar RMs</em> em {{ base_url }}.
+</p>
+{% endblock %}

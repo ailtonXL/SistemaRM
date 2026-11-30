@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ rm.numero }}</title>
+</head>
+<body style="margin:0;padding:0;background:#f1f3f5;font-family:Segoe UI,Helvetica,Arial,sans-serif;color:#1f2933;">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f1f3f5;padding:24px 12px;">
+<tr><td align="center">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:640px;background:#ffffff;border-radius:8px;overflow:hidden;border:1px solid #dde2e7;">
+  <tr><td style="background:#1d3b53;padding:18px 24px;color:#ffffff;">
+    <div style="font-size:12px;letter-spacing:.08em;text-transform:uppercase;opacity:.75;">Requisição de Materiais</div>
+    <div style="font-size:22px;font-weight:700;margin-top:2px;">{{ rm.numero }}</div>
+  </td></tr>
+  <tr><td style="padding:24px;">
+    {% block corpo %}{% endblock %}
+
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:18px 0;font-size:14px;">
+      <tr>
+        <td style="padding:4px 0;color:#52606d;width:42%;">Solicitante</td>
+        <td style="padding:4px 0;font-weight:600;">{{ rm.solicitante }}</td>
+      </tr>
+      <tr>
+        <td style="padding:4px 0;color:#52606d;">Setor / Centro de custo</td>
+        <td style="padding:4px 0;font-weight:600;">{{ rm.setor }} · {{ rm.centro_custo }}</td>
+      </tr>
+      <tr>
+        <td style="padding:4px 0;color:#52606d;">Data de necessidade</td>
+        <td style="padding:4px 0;font-weight:600;">{{ data_br(rm.data_necessidade) }}</td>
+      </tr>
+      <tr>
+        <td style="padding:4px 0;color:#52606d;">Urgência</td>
+        <td style="padding:4px 0;font-weight:600;{% if rm.urgencia == 'critica' %}color:#b42318;{% elif rm.urgencia == 'alta' %}color:#b54708;{% endif %}">{{ urgencias[rm.urgencia] }}</td>
+      </tr>
+    </table>
+
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;font-size:13px;">
+      <tr style="background:#f5f7fa;">
+        <th align="left" style="padding:8px;border-bottom:1px solid #dde2e7;">Material</th>
+        <th align="right" style="padding:8px;border-bottom:1px solid #dde2e7;">Qtd.</th>
+        <th align="left" style="padding:8px;border-bottom:1px solid #dde2e7;">Un.</th>
+        <th align="left" style="padding:8px;border-bottom:1px solid #dde2e7;">Finalidade</th>
+      </tr>
+      {% for item in rm.itens %}
+      <tr>
+        <td style="padding:8px;border-bottom:1px solid #eef1f4;">{% if item.codigo %}<span style="color:#52606d;">{{ item.codigo }} · </span>{% endif %}{{ item.descricao }}</td>
+        <td align="right" style="padding:8px;border-bottom:1px solid #eef1f4;">{{ fmt_qtd(item.quantidade) }}</td>
+        <td style="padding:8px;border-bottom:1px solid #eef1f4;">{{ item.unidade }}</td>
+        <td style="padding:8px;border-bottom:1px solid #eef1f4;color:#52606d;">{{ item.finalidade or "—" }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+    {% if rm.observacao %}<p style="font-size:13px;color:#52606d;margin:14px 0 0;"><strong>Observação:</strong> {{ rm.observacao }}</p>{% endif %}
+
+    {% block acao %}{% endblock %}
+  </td></tr>
+  <tr><td style="padding:14px 24px;background:#f5f7fa;font-size:12px;color:#7b8794;">
+    Mensagem automática do Sistema de RM. Não responda este e-mail.
+  </td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>
