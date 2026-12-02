@@ -3,11 +3,12 @@ from __future__ import annotations
 
 from datetime import date
 
-from flask import Blueprint, g, jsonify, request
+from flask import Blueprint, Response, g, jsonify, request
 
-from .auth import login_obrigatorio, setores_geridos
-from .db import get_db
-from .servicos import STATUS, ErroNegocio, carregar_rm, criar_rm, decidir, serializar_resumo
+from .auth import login_obrigatorio
+from .db import get_db, transacao
+from .servicos import (STATUS, ErroNegocio, alterar_numero, carregar_rm, criar_rm, decidir,
+                       proximo_numero, serializar_resumo)
 
 bp = Blueprint("rms", __name__, url_prefix="/api")
 
@@ -22,32 +23,30 @@ def tratar_erro(e: ErroNegocio):
 def _visibilidade(u) -> tuple[str, list]:
     """Quem vê o quê:
     - todos: RMs do próprio setor e as que criaram;
-    - aprovador: também as RMs dos setores que gere;
+    - aprovador: todas as RMs;
     - almoxarifado: também todas as RMs aprovadas (fase 2).
     """
     partes = ["r.setor_id = ?", "r.solicitante_id = ?"]
     params: list = [u["setor_id"] or -1, u["id"]]
-    geridos = setores_geridos(u["id"])
-    if u["perfil"] == "aprovador" and geridos:
-        partes.append(f"r.setor_id IN ({','.join('?' * len(geridos))})")
-        params += geridos
+    if u["perfil"] == "aprovador":
+        partes.append("1 = 1")
     if u["perfil"] == "almoxarifado":
         partes.append("r.status = 'aprovada'")
     return "(" + " OR ".join(partes) + ")", params
 
 
 def _pode_decidir(u, rm: dict) -> bool:
-    return (u["perfil"] == "aprovador"
-            and rm["setor_id"] in setores_geridos(u["id"])
-            and rm["solicitante_id"] != u["id"])
+    """Somente o cargo Aprovador decide, em qualquer setor — nunca a própria RM."""
+    return u["perfil"] == "aprovador" and rm["solicitante_id"] != u["id"]
 
 
 _SELECT_RESUMO = """
-    SELECT r.*, s.nome AS setor_nome, us.nome AS solicitante_nome,
+    SELECT r.*, s.nome AS setor_nome, us.nome AS solicitante_nome, ua.nome AS aprovador_nome,
            (SELECT COUNT(*) FROM itens_requisicao i WHERE i.requisicao_id = r.id) AS qtd_itens
       FROM requisicoes r
       JOIN setores s   ON s.id = r.setor_id
       JOIN usuarios us ON us.id = r.solicitante_id
+ LEFT JOIN usuarios ua ON ua.id = r.aprovador_id
 """
 
 
@@ -60,11 +59,34 @@ def listar_setores():
     return jsonify(setores=[dict(r) for r in rows])
 
 
+@bp.get("/catalogos")
+@login_obrigatorio()
+def listar_catalogos():
+    conn = get_db()
+    return jsonify({nome: [dict(r) for r in conn.execute(f"SELECT id, codigo, nome FROM {nome} ORDER BY codigo")]
+                    for nome in ("locais", "maquinas", "equipamentos")})
+
+
 @bp.post("/rms")
 @login_obrigatorio("solicitante", "aprovador")
 def nova_rm():
     rm_id = criar_rm(g.usuario, request.get_json(silent=True) or {})
     return jsonify(rm=carregar_rm(rm_id)), 201
+
+
+def _pode_alterar_numero(u, rm: dict) -> bool:
+    """Aprovadores corrigem o número de qualquer RM; o solicitante, só da sua e enquanto pendente."""
+    if u["perfil"] == "aprovador":
+        return True
+    return u["perfil"] == "solicitante" and rm["solicitante_id"] == u["id"] and rm["status"] == "pendente"
+
+
+@bp.get("/rms/proximo-numero")
+@login_obrigatorio("solicitante", "aprovador")
+def sugerir_numero():
+    with transacao() as conn:  # só consulta: não reserva o número
+        numero = proximo_numero(conn, consumir=False)
+    return jsonify(numero=numero)
 
 
 @bp.get("/rms")
@@ -112,15 +134,11 @@ def listar_rms():
 @bp.get("/rms/fila")
 @login_obrigatorio("aprovador")
 def fila_aprovacao():
-    geridos = setores_geridos(g.usuario["id"])
-    if not geridos:
-        return jsonify(rms=[])
     rows = get_db().execute(
         f"""{_SELECT_RESUMO}
              WHERE r.status = 'pendente' AND r.solicitante_id != ?
-               AND r.setor_id IN ({','.join('?' * len(geridos))})
              ORDER BY {_ORDEM_URGENCIA}, r.data_necessidade, r.id""",
-        (g.usuario["id"], *geridos),
+        (g.usuario["id"],),
     )
     return jsonify(rms=[serializar_resumo(r) for r in rows])
 
@@ -141,6 +159,36 @@ def _rm_visivel(rm_id: int) -> dict:
 def detalhe_rm(rm_id: int):
     rm = _rm_visivel(rm_id)
     rm["pode_decidir"] = rm["status"] == "pendente" and _pode_decidir(g.usuario, rm)
+    rm["pode_alterar_numero"] = _pode_alterar_numero(g.usuario, rm)
+    return jsonify(rm=rm)
+
+
+@bp.get("/rms/<int:rm_id>/pdf")
+@login_obrigatorio()
+def baixar_pdf(rm_id: int):
+    """Formulário em papel preenchido — disponível somente depois da aprovação."""
+    from .pdf import gerar_pdf_rm, nome_arquivo
+
+    rm = _rm_visivel(rm_id)
+    if rm["status"] != "aprovada":
+        raise ErroNegocio("O formulário fica disponível para download depois que a RM for aprovada.", 409)
+    modo = "inline" if request.args.get("ver") else "attachment"
+    return Response(gerar_pdf_rm(rm), mimetype="application/pdf", headers={
+        "Content-Disposition": f'{modo}; filename="{nome_arquivo(rm)}"',
+        "Cache-Control": "no-store",
+    })
+
+
+@bp.patch("/rms/<int:rm_id>/numero")
+@login_obrigatorio("solicitante", "aprovador")
+def mudar_numero(rm_id: int):
+    rm = _rm_visivel(rm_id)
+    if not _pode_alterar_numero(g.usuario, rm):
+        raise ErroNegocio("Você não pode alterar o número desta RM.", 403)
+    novo = (request.get_json(silent=True) or {}).get("numero")
+    rm = alterar_numero(rm_id, g.usuario, novo)
+    rm["pode_decidir"] = rm["status"] == "pendente" and _pode_decidir(g.usuario, rm)
+    rm["pode_alterar_numero"] = _pode_alterar_numero(g.usuario, rm)
     return jsonify(rm=rm)
 
 

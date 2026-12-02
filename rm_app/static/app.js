@@ -2,12 +2,15 @@
 "use strict";
 
 const URGENCIAS = { normal: "Normal", alta: "Alta", critica: "Crítica" };
-const STATUS = { pendente: "Pendente", aprovada: "Aprovada", reprovada: "Reprovada" };
+const STATUS = { pendente: "Em revisão", aprovada: "Aprovada", reprovada: "Negada" };
+const TIPOS = { rm: "RM — Requisição de Material", sc: "SC — Solicitação de Compra" };
 const UNIDADES = ["UN", "CX", "KG", "L"];
-const ACOES = { criada: "RM criada", aprovada: "Aprovada", reprovada: "Reprovada", email: "E-mail",
-  falha_email: "Falha no e-mail", alerta: "Alerta" };
+const ACOES = { criada: "RM criada", aprovada: "Aprovada", reprovada: "Negada", email: "E-mail",
+  falha_email: "Falha no e-mail", alerta: "Alerta", numero_alterado: "Número alterado" };
+const NUMERO_RM_RE = /^[A-Z0-9](?:[A-Z0-9./-]{0,28}[A-Z0-9])?$/;
+const limparNumero = (v) => String(v || "").toUpperCase().replace(/[^A-Z0-9./-]/g, "").slice(0, 30);
 
-const estado = { usuario: null, setores: [], aba: "solicitar", filaQtd: 0 };
+const estado = { usuario: null, setores: [], catalogos: { locais: [], maquinas: [], equipamentos: [] }, aba: "solicitar", filaQtd: 0 };
 const $app = document.getElementById("app");
 
 // ------------------------------------------------------------ utilidades
@@ -71,7 +74,10 @@ async function iniciar() {
 
 async function entrar(usuario) {
   estado.usuario = usuario;
-  estado.setores = (await api("GET", "/api/setores")).setores;
+  [estado.setores, estado.catalogos] = await Promise.all([
+    api("GET", "/api/setores").then((d) => d.setores),
+    api("GET", "/api/catalogos"),
+  ]);
   const pedida = location.hash.replace("#", "");
   estado.aba = abasDisponiveis().some((a) => a.id === pedida) ? pedida : abasDisponiveis()[0].id;
   renderShell();
@@ -81,6 +87,7 @@ function abasDisponiveis() {
   const p = estado.usuario.perfil;
   const abas = [];
   if (p !== "almoxarifado") abas.push({ id: "solicitar", nome: "Solicitar RM" });
+  abas.push({ id: "acompanhamento", nome: "Acompanhamento" });
   abas.push({ id: "verificar", nome: p === "almoxarifado" ? "RMs Aprovadas" : "Verificar RMs" });
   if (p === "aprovador") abas.push({ id: "aprovar", nome: "Aprovar RMs" });
   return abas;
@@ -97,10 +104,11 @@ window.addEventListener("hashchange", () => {
 
 // ------------------------------------------------------------ login
 function renderLogin(aviso = "") {
-  document.title = "Entrar — Sistema de RM";
+  document.title = "Entrar — Sistema de RM · Oxbow Brasil";
   $app.innerHTML = `
     <div class="login-wrap">
       <form class="login" id="form-login" novalidate>
+        <img class="login-logo" src="/static/img/oxbow-logo.png" alt="Oxbow Brasil">
         <div class="marca">Requisição de Materiais</div>
         <h1>Sistema de RM</h1>
         <div id="login-msg">${aviso ? `<div class="alerta alerta-info">${esc(aviso)}</div>` : ""}</div>
@@ -139,7 +147,7 @@ function renderShell() {
   const perfil = { solicitante: "Solicitante", aprovador: "Aprovador", almoxarifado: "Almoxarifado" }[u.perfil];
   $app.innerHTML = `
     <header class="topo"><div class="topo-inner">
-      <div class="logo"><span class="selo">RM</span> Requisição de Materiais</div>
+      <div class="logo"><img src="/static/img/oxbow-simbolo-branco.png" alt="Oxbow Brasil"><div><span class="logo-empresa">Oxbow Brasil</span><span class="logo-sistema">Requisição de Materiais</span></div></div>
       <nav class="abas" aria-label="Seções">
         ${abas.map((a) => `<a href="#${a.id}" class="${a.id === estado.aba ? "ativa" : ""}" ${a.id === estado.aba ? 'aria-current="page"' : ""}>
           ${esc(a.nome)}${a.id === "aprovar" ? `<span class="contador" id="contador-fila" ${estado.filaQtd ? "" : "hidden"}>${estado.filaQtd}</span>` : ""}</a>`).join("")}
@@ -157,8 +165,8 @@ function renderShell() {
     renderLogin();
   };
   const titulo = abas.find((a) => a.id === estado.aba).nome;
-  document.title = `${titulo} — Sistema de RM`;
-  ({ solicitar: renderSolicitar, verificar: renderVerificar, aprovar: renderAprovar })[estado.aba]();
+  document.title = `${titulo} — Sistema de RM · Oxbow Brasil`;
+  ({ solicitar: renderSolicitar, acompanhamento: renderAcompanhamento, verificar: renderVerificar, aprovar: renderAprovar })[estado.aba]();
   if (u.perfil === "aprovador") atualizarContadorFila();
 }
 
@@ -175,7 +183,7 @@ async function atualizarContadorFila() {
 function linhaItem(n) {
   return `<tr>
     <td class="num">${n}</td>
-    <td class="col-cod"><input name="codigo" placeholder="Código" maxlength="50" aria-label="Código do item ${n}"></td>
+    <td class="col-cod"><input name="codigo" placeholder="Código *" maxlength="10" inputmode="numeric" pattern="[0-9]*" autocomplete="off" required aria-label="Código do item ${n}"></td>
     <td class="col-desc"><input name="descricao" placeholder="Descrição do material *" maxlength="300" aria-label="Descrição do item ${n}"></td>
     <td class="col-qtd"><input name="quantidade" type="number" min="0" step="any" inputmode="decimal" placeholder="Qtd. *" aria-label="Quantidade do item ${n}"></td>
     <td class="col-un"><select name="unidade" aria-label="Unidade do item ${n}">${UNIDADES.map((x) => `<option>${x}</option>`).join("")}</select></td>
@@ -188,13 +196,21 @@ function renderSolicitar() {
   const u = estado.usuario;
   document.getElementById("conteudo").innerHTML = `
     <div class="titulo-pagina"><div><h2>Nova Requisição de Material</h2>
-      <p>Preencha o cabeçalho e os itens. O gestor do setor recebe um e-mail para aprovar.</p></div></div>
+      <p>Preencha o cabeçalho e os itens. Os Aprovadores recebem um e-mail para decidir.</p></div></div>
     <form id="form-rm" novalidate>
       <div id="rm-erros"></div>
       <section class="cartao">
         <div class="cartao-cab">Cabeçalho</div>
         <div class="cartao-corpo grade">
-          <div class="campo"><label for="setor">Setor / Centro de custo *</label>
+          <div class="campo"><label id="lbl-tipo">Tipo *</label>
+            <div class="segmentado" role="radiogroup" aria-labelledby="lbl-tipo">
+              <label title="${TIPOS.rm}"><input type="radio" name="tipo" value="rm" checked><span>RM · Requisição</span></label>
+              <label title="${TIPOS.sc}"><input type="radio" name="tipo" value="sc"><span>SC · Compra</span></label>
+            </div></div>
+          <div class="campo"><label for="numero-rm">Nº da RM</label>
+            <input id="numero-rm" name="numero" maxlength="30" autocomplete="off" spellcheck="false" placeholder="Automático">
+            <div class="ajuda" id="ajuda-numero">Deixe em branco para numeração automática.</div></div>
+          <div class="campo"><label for="setor">Setor solicitante / Centro de custo *</label>
             <select id="setor" name="setor_id" required>
               ${estado.setores.map((s) => `<option value="${s.id}" ${s.id === u.setor_id ? "selected" : ""}>${esc(s.nome)} · ${esc(s.centro_custo)}</option>`).join("")}
             </select>
@@ -208,11 +224,25 @@ function renderSolicitar() {
         </div>
       </section>
       <section class="cartao">
+        <div class="cartao-cab"><span>Aplicação <span class="cab-ajuda">— campos do formulário em papel, todos opcionais</span></span></div>
+        <div class="cartao-corpo grade">
+          ${[["local", "local_id", "Setor (local)", "locais"], ["maquina", "maquina_id", "Máquina / veículo", "maquinas"],
+             ["equipamento", "equipamento_id", "Equipamento", "equipamentos"]].map(([id, nome, rotulo, cat]) => `
+          <div class="campo"><label for="${id}">${rotulo}</label>
+            <select id="${id}" name="${nome}"><option value="">—</option>
+              ${estado.catalogos[cat].map((c) => `<option value="${c.id}">${esc(c.codigo)} — ${esc(c.nome)}</option>`).join("")}
+            </select></div>`).join("")}
+          <div class="campo"><label for="os">Nº OS</label><input id="os" name="numero_os" maxlength="20" autocomplete="off"></div>
+          <div class="campo"><label for="po">Nº PO</label><input id="po" name="numero_po" maxlength="20" autocomplete="off"></div>
+          <div class="campo"><label for="aplicacao">Aplicação / Patrimônio</label><input id="aplicacao" name="aplicacao" maxlength="120" autocomplete="off" placeholder="Ex.: Gerador da ETE — patrimônio 00812"></div>
+        </div>
+      </section>
+      <section class="cartao">
         <div class="cartao-cab"><span>Itens <span id="qtd-itens" style="color:var(--cinza);font-weight:600"></span></span>
           <button type="button" class="btn btn-secundario" id="add-item">+ Adicionar Item</button></div>
         <div class="cartao-corpo">
           <table class="tabela-itens">
-            <thead><tr><th></th><th>Código</th><th>Descrição *</th><th>Qtd. *</th><th>Unid.</th><th>Finalidade</th><th></th></tr></thead>
+            <thead><tr><th></th><th>Código *</th><th>Descrição *</th><th>Qtd. *</th><th>Unid.</th><th>Finalidade</th><th></th></tr></thead>
             <tbody id="itens"></tbody>
           </table>
           <div class="campo" style="margin-top:16px"><label for="obs">Observação (opcional)</label>
@@ -229,7 +259,8 @@ function renderSolicitar() {
   const tbody = document.getElementById("itens");
   const renumerar = () => {
     [...tbody.rows].forEach((tr, i) => (tr.querySelector(".num").textContent = i + 1));
-    document.getElementById("qtd-itens").textContent = `(${tbody.rows.length})`;
+    const n = tbody.rows.length, folhas = Math.ceil(n / 10);
+    document.getElementById("qtd-itens").textContent = `(${n})${folhas > 1 ? ` · ${folhas} folhas no formulário` : ""}`;
   };
   const adicionar = (foco = true) => {
     tbody.insertAdjacentHTML("beforeend", linhaItem(tbody.rows.length + 1));
@@ -238,10 +269,20 @@ function renderSolicitar() {
   };
   const mostrarGestor = () => {
     const s = estado.setores.find((x) => String(x.id) === form.setor_id.value);
-    document.getElementById("ajuda-gestor").textContent = s?.gestor ? `Aprovador: ${s.gestor}` : "⚠ Setor sem gestor cadastrado";
+    document.getElementById("ajuda-gestor").textContent = s?.gestor
+      ? `E-mail de aprovação para ${s.gestor} · qualquer Aprovador pode decidir`
+      : "E-mail de aprovação para todos os Aprovadores";
   };
   adicionar(false);
   mostrarGestor();
+  const sugerirNumero = () => api("GET", "/api/rms/proximo-numero").then(({ numero }) => {
+    form.numero.placeholder = `Automático: ${numero}`;
+  }).catch(() => {});
+  sugerirNumero();
+  form.numero.addEventListener("input", () => {
+    form.numero.value = limparNumero(form.numero.value);
+    form.numero.classList.remove("erro-campo");
+  });
   form.setor_id.addEventListener("change", mostrarGestor);
   document.getElementById("add-item").onclick = () => adicionar();
   tbody.addEventListener("click", (ev) => {
@@ -250,9 +291,12 @@ function renderSolicitar() {
     ev.target.closest("tr").remove();
     renumerar();
   });
-  tbody.addEventListener("input", (ev) => ev.target.classList.remove("erro-campo"));
+  tbody.addEventListener("input", (ev) => {
+    ev.target.classList.remove("erro-campo");
+    if (ev.target.name === "codigo") ev.target.value = ev.target.value.replace(/\D/g, "").slice(0, 10);
+  });
   form.addEventListener("reset", () => setTimeout(() => {
-    tbody.innerHTML = ""; adicionar(false); mostrarGestor();
+    tbody.innerHTML = ""; adicionar(false); mostrarGestor(); sugerirNumero();
     document.getElementById("rm-erros").innerHTML = "";
   }));
 
@@ -267,9 +311,15 @@ function renderSolicitar() {
     }).filter((it, i) => it.descricao || it.quantidade || it.codigo || it.finalidade || i === 0);
 
     form.data_necessidade.classList.remove("erro-campo");
+    if (form.numero.value && !NUMERO_RM_RE.test(form.numero.value)) {
+      erros.push("Nº da RM inválido: use letras, números, '-', '/' ou '.', começando e terminando com letra ou número.");
+      form.numero.classList.add("erro-campo");
+    }
     if (!form.data_necessidade.value) { erros.push("Informe a data de necessidade."); form.data_necessidade.classList.add("erro-campo"); }
     else if (form.data_necessidade.value < hojeISO()) { erros.push("A data de necessidade não pode estar no passado."); form.data_necessidade.classList.add("erro-campo"); }
     itens.forEach((it, i) => {
+      if (!it.codigo) { erros.push(`Item ${i + 1}: informe o código do item.`); it.el("codigo").classList.add("erro-campo"); }
+      else if (!/^\d{1,10}$/.test(it.codigo)) { erros.push(`Item ${i + 1}: o código deve ter apenas números (máximo 10 dígitos).`); it.el("codigo").classList.add("erro-campo"); }
       if (!it.descricao) { erros.push(`Item ${i + 1}: informe a descrição.`); it.el("descricao").classList.add("erro-campo"); }
       if (!(Number(it.quantidade) > 0)) { erros.push(`Item ${i + 1}: quantidade deve ser maior que zero.`); it.el("quantidade").classList.add("erro-campo"); }
     });
@@ -285,6 +335,14 @@ function renderSolicitar() {
     btn.textContent = "Enviando…";
     try {
       const { rm } = await api("POST", "/api/rms", {
+        numero: form.numero.value,
+        tipo: form.tipo.value,
+        numero_os: form.numero_os.value,
+        numero_po: form.numero_po.value,
+        aplicacao: form.aplicacao.value,
+        local_id: form.local_id.value || null,
+        maquina_id: form.maquina_id.value || null,
+        equipamento_id: form.equipamento_id.value || null,
         setor_id: Number(form.setor_id.value),
         data_necessidade: form.data_necessidade.value,
         urgencia: form.urgencia.value,
@@ -296,11 +354,85 @@ function renderSolicitar() {
       location.hash = "verificar";
     } catch (e) {
       caixa.innerHTML = `<div class="alerta alerta-erro">${esc(e.message)}</div>`;
+      if (e.status === 409) { form.numero.classList.add("erro-campo"); form.numero.focus(); }
     } finally {
       btn.disabled = false;
       btn.textContent = "Enviar para Aprovação";
     }
   });
+}
+
+// ------------------------------------------------------------ Acompanhamento (quadro de cores)
+const COLUNAS = [
+  { status: "pendente", titulo: "Em revisão", cor: "branco", vazio: "Nenhuma RM aguardando revisão." },
+  { status: "reprovada", titulo: "Negadas", cor: "vermelho", vazio: "Nenhuma RM negada." },
+  { status: "aprovada", titulo: "Aprovadas", cor: "verde", vazio: "Nenhuma RM aprovada ainda." },
+];
+let timerAcompanhamento;
+
+function cartaoRM(r) {
+  const decisao = r.status === "pendente"
+    ? `<div class="rm-linha">Necessária até <strong>${dataBR(r.data_necessidade)}</strong> · ${urg(r.urgencia)}</div>`
+    : `<div class="rm-linha">${r.status === "aprovada" ? "Aprovada" : "Negada"} por <strong>${esc(r.aprovador || "—")}</strong> em ${dataBR(r.decidido_em)}</div>`;
+  return `<article class="rm-cartao ${COLUNAS.find((c) => c.status === r.status).cor}" tabindex="0" data-id="${r.id}"
+            aria-label="${esc(r.numero)}, ${esc(STATUS[r.status])}">
+    <div class="rm-topo"><span class="rm-numero">${esc(r.numero)}</span><span class="rm-tipo">${(r.tipo || "rm").toUpperCase()}</span></div>
+    <div class="rm-linha">${esc(r.solicitante)} · ${esc(r.setor)}</div>
+    <div class="rm-linha">${r.qtd_itens} item(ns) · criada em ${dataBR(r.criado_em)}</div>
+    ${decisao}
+    ${r.status === "reprovada" && r.motivo_reprovacao ? `<div class="rm-motivo">${esc(r.motivo_reprovacao)}</div>` : ""}
+    ${r.status === "aprovada" ? botoesPDF(r, true) : ""}
+  </article>`;
+}
+
+function renderAcompanhamento() {
+  const alvo = document.getElementById("conteudo");
+  alvo.innerHTML = `
+    <div class="titulo-pagina"><div><h2>Acompanhamento</h2>
+      <p>Cada RM aparece na cor da sua situação. Clique em uma RM para ver detalhes. Atualiza sozinho a cada 30 segundos.</p></div>
+      <input class="busca-quadro" id="busca-quadro" type="search" placeholder="Buscar Nº da RM, solicitante ou setor" aria-label="Buscar RM"></div>
+    <div class="legenda" aria-hidden="true">
+      <span><i class="branco"></i> Branco = em revisão</span><span><i class="vermelho"></i> Vermelho = negada</span><span><i class="verde"></i> Verde = aprovada</span>
+    </div>
+    <div class="quadro" id="quadro">
+      ${COLUNAS.map((c) => `<section class="coluna ${c.cor}" aria-labelledby="col-${c.status}">
+        <header><h3 id="col-${c.status}">${c.titulo}</h3><span class="contagem" id="qtd-${c.status}">…</span></header>
+        <div class="cartoes" id="cartoes-${c.status}"><div class="vazio-coluna">Carregando…</div></div>
+      </section>`).join("")}
+    </div>`;
+  let rms = [];
+  const busca = document.getElementById("busca-quadro");
+  const desenhar = () => {
+    const termo = busca.value.trim().toLowerCase();
+    const filtradas = termo ? rms.filter((r) => `${r.numero} ${r.solicitante} ${r.setor}`.toLowerCase().includes(termo)) : rms;
+    for (const c of COLUNAS) {
+      const lista = filtradas.filter((r) => r.status === c.status);
+      document.getElementById(`qtd-${c.status}`).textContent = lista.length;
+      document.getElementById(`cartoes-${c.status}`).innerHTML = lista.length
+        ? lista.map(cartaoRM).join("") : `<div class="vazio-coluna">${termo ? "Nada encontrado." : c.vazio}</div>`;
+    }
+  };
+  const carregar = async () => {
+    if (!document.getElementById("quadro")) { clearInterval(timerAcompanhamento); return; }
+    try {
+      rms = (await api("GET", "/api/rms?limite=500")).rms;
+      desenhar();
+    } catch (e) {
+      if (e.status !== 401) toast(e.message, "erro");
+    }
+  };
+  busca.addEventListener("input", desenhar);
+  const quadro = document.getElementById("quadro");
+  const abrir = (ev) => {
+    if (ev.target.closest("a")) return;  // botão de baixar PDF
+    const card = ev.target.closest(".rm-cartao");
+    if (card && (ev.type === "click" || ev.key === "Enter")) abrirDetalhe(Number(card.dataset.id), carregar);
+  };
+  quadro.addEventListener("click", abrir);
+  quadro.addEventListener("keydown", abrir);
+  clearInterval(timerAcompanhamento);
+  timerAcompanhamento = setInterval(() => { if (!document.hidden) carregar(); }, 30000);
+  carregar();
 }
 
 // ------------------------------------------------------------ Aba 2: Verificar RMs
@@ -338,10 +470,10 @@ function renderVerificar() {
         return;
       }
       lista.innerHTML = `<table class="tabela"><thead><tr>
-          <th>Nº RM</th><th>Data</th><th>Solicitante</th><th class="ocultar-mob">Setor</th><th class="direita ocultar-mob">Itens</th><th class="ocultar-mob">Urgência</th><th>Status</th>
+          <th>Nº RM</th><th>Data</th><th class="ocultar-mob">Solicitante</th><th class="ocultar-mob">Setor</th><th class="direita ocultar-mob">Itens</th><th class="ocultar-mob">Urgência</th><th>Status</th>
         </tr></thead><tbody>
         ${rms.map((r) => `<tr tabindex="0" data-id="${r.id}">
-          <td class="numero">${esc(r.numero)}</td><td>${dataBR(r.criado_em)}</td><td>${esc(r.solicitante)}</td>
+          <td class="numero">${esc(r.numero)}</td><td>${dataBR(r.criado_em)}</td><td class="ocultar-mob">${esc(r.solicitante)}</td>
           <td class="ocultar-mob">${esc(r.setor)}</td><td class="direita ocultar-mob">${r.qtd_itens}</td><td class="ocultar-mob">${urg(r.urgencia)}</td><td>${badge(r.status)}</td>
         </tr>`).join("")}</tbody></table>`;
     } catch (e) {
@@ -372,22 +504,39 @@ function fecharSobrepostos() {
 function escFecha(ev) { if (ev.key === "Escape") fecharSobrepostos(); }
 
 function tabelaItens(itens) {
-  return `<table class="mini-tabela"><thead><tr><th>Material</th><th class="direita">Qtd.</th><th>Un.</th><th>Finalidade</th></tr></thead><tbody>
-    ${itens.map((i) => `<tr><td>${i.codigo ? `<span style="color:var(--cinza)">${esc(i.codigo)} · </span>` : ""}${esc(i.descricao)}</td>
+  return `<table class="mini-tabela"><thead><tr><th>Código</th><th>Material</th><th class="direita">Qtd.</th><th>Un.</th><th>Finalidade</th></tr></thead><tbody>
+    ${itens.map((i) => `<tr><td class="codigo-item">${esc(i.codigo || "—")}</td><td>${esc(i.descricao)}</td>
       <td class="direita">${qtdBR(i.quantidade)}</td><td>${esc(i.unidade)}</td><td style="color:var(--cinza)">${esc(i.finalidade || "—")}</td></tr>`).join("")}
   </tbody></table>`;
 }
 
+const catalogo = (c) => (c ? `${esc(c.codigo)} — ${esc(c.nome)}` : "");
+
 function dadosRM(rm) {
+  const extras = [
+    ["Setor (local)", catalogo(rm.local)], ["Máquina / veículo", catalogo(rm.maquina)],
+    ["Equipamento", catalogo(rm.equipamento)], ["Nº OS", esc(rm.numero_os || "")], ["Nº PO", esc(rm.numero_po || "")],
+    ["Aplicação / Patrimônio", esc(rm.aplicacao || "")],
+  ].filter(([, v]) => v);
   return `<dl class="dados">
+    <div><dt>Tipo</dt><dd>${esc(TIPOS[rm.tipo] || TIPOS.rm)}</dd></div>
     <div><dt>Solicitante</dt><dd>${esc(rm.solicitante)}</dd></div>
-    <div><dt>Setor / Centro de custo</dt><dd>${esc(rm.setor)} · ${esc(rm.centro_custo)}</dd></div>
+    <div><dt>Setor solicitante</dt><dd>${esc(rm.setor)} · ${esc(rm.centro_custo)}</dd></div>
     <div><dt>Criada em</dt><dd>${dataHoraBR(rm.criado_em)}</dd></div>
     <div><dt>Data de necessidade</dt><dd>${dataBR(rm.data_necessidade)}</dd></div>
     <div><dt>Urgência</dt><dd>${urg(rm.urgencia)}</dd></div>
     <div><dt>Status</dt><dd>${badge(rm.status)}</dd></div>
+    ${extras.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}
   </dl>
   ${rm.observacao ? `<div class="alerta alerta-info"><strong>Observação:</strong> ${esc(rm.observacao)}</div>` : ""}`;
+}
+
+function botoesPDF(rm, compacto = false) {
+  const base = `/api/rms/${rm.id}/pdf`;
+  return `<div class="pdf-acoes${compacto ? " compacto" : ""}">
+    <a class="btn btn-aprovar" href="${base}" download>⬇ Baixar formulário (PDF)</a>
+    ${compacto ? "" : `<a class="btn btn-secundario" href="${base}?ver=1" target="_blank" rel="noopener">Visualizar</a>`}
+  </div>`;
 }
 
 async function abrirDetalhe(id, aoMudar) {
@@ -397,11 +546,17 @@ async function abrirDetalhe(id, aoMudar) {
   document.body.insertAdjacentHTML("beforeend", `
     <div class="veu"></div>
     <aside class="gaveta" role="dialog" aria-modal="true" aria-labelledby="gaveta-titulo">
-      <div class="gaveta-cab"><div><h3 id="gaveta-titulo">${esc(rm.numero)}</h3></div><button class="fechar" aria-label="Fechar">×</button></div>
+      <div class="gaveta-cab">
+        <div id="cab-numero">
+          <h3 id="gaveta-titulo">${esc(rm.numero)}</h3>
+          ${rm.pode_alterar_numero ? '<button type="button" class="link-detalhe" id="g-alterar-numero">Alterar número</button>' : ""}
+        </div>
+        <button class="fechar" aria-label="Fechar">×</button></div>
       <div class="gaveta-corpo">
         ${dadosRM(rm)}
-        ${rm.status === "reprovada" ? `<div class="motivo"><strong>Motivo da reprovação:</strong> ${esc(rm.motivo_reprovacao)}</div>` : ""}
-        ${rm.status !== "pendente" ? `<p style="font-size:14px;margin:0 0 8px">${rm.status === "aprovada" ? "Aprovada" : "Reprovada"} por <strong>${esc(rm.aprovador)}</strong> em ${dataHoraBR(rm.decidido_em)}</p>` : ""}
+        ${rm.status === "reprovada" ? `<div class="motivo"><strong>Motivo da negativa:</strong> ${esc(rm.motivo_reprovacao)}</div>` : ""}
+        ${rm.status !== "pendente" ? `<p style="font-size:14px;margin:0 0 8px">${rm.status === "aprovada" ? "Aprovada" : "Negada"} por <strong>${esc(rm.aprovador)}</strong> em ${dataHoraBR(rm.decidido_em)}</p>` : ""}
+        ${rm.status === "aprovada" ? botoesPDF(rm) : ""}
         <div class="secao">Itens (${rm.itens.length})</div>
         ${tabelaItens(rm.itens)}
         <div class="secao">Histórico de auditoria</div>
@@ -410,13 +565,16 @@ async function abrirDetalhe(id, aoMudar) {
           ${h.detalhe ? `<span>${esc(h.detalhe)}</span><br>` : ""}<span class="quando">${dataHoraBR(h.em)}</span></li>`).join("")}</ul>
       </div>
       ${rm.pode_decidir ? `<div class="gaveta-rodape">
-        <button class="btn btn-reprovar" id="g-reprovar">Reprovar</button>
+        <button class="btn btn-reprovar" id="g-reprovar">Negar</button>
         <button class="btn btn-aprovar" id="g-aprovar">Aprovar</button></div>` : ""}
     </aside>`);
   document.querySelector(".veu").onclick = fecharSobrepostos;
   document.querySelector(".gaveta .fechar").onclick = fecharSobrepostos;
   document.querySelector(".gaveta .fechar").focus();
   document.addEventListener("keydown", escFecha);
+  if (rm.pode_alterar_numero) {
+    document.getElementById("g-alterar-numero").onclick = () => editarNumero(rm, aoMudar);
+  }
   if (rm.pode_decidir) {
     const posDecisao = () => { fecharSobrepostos(); aoMudar?.(); atualizarContadorFila(); };
     document.getElementById("g-aprovar").onclick = (ev) => decidirLogado(rm, true, ev.currentTarget, posDecisao);
@@ -424,11 +582,51 @@ async function abrirDetalhe(id, aoMudar) {
   }
 }
 
+function editarNumero(rm, aoMudar) {
+  const caixa = document.getElementById("cab-numero");
+  caixa.innerHTML = `
+    <form class="form-numero" novalidate>
+      <label for="novo-numero">Novo número da RM</label>
+      <div class="linha-numero">
+        <input id="novo-numero" name="numero" maxlength="30" autocomplete="off" spellcheck="false" value="${esc(rm.numero)}">
+        <button type="submit" class="btn btn-primario">Salvar</button>
+        <button type="button" class="btn btn-secundario" id="cancelar-numero">Cancelar</button>
+      </div>
+      <div id="erro-numero"></div>
+    </form>`;
+  const form = caixa.querySelector("form");
+  const input = form.numero;
+  input.focus(); input.select();
+  input.addEventListener("input", () => { input.value = limparNumero(input.value); input.classList.remove("erro-campo"); });
+  input.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { ev.stopPropagation(); abrirDetalhe(rm.id, aoMudar); } });
+  document.getElementById("cancelar-numero").onclick = () => abrirDetalhe(rm.id, aoMudar);
+  const erro = (msg) => {
+    input.classList.add("erro-campo");
+    document.getElementById("erro-numero").innerHTML = `<div class="alerta alerta-erro" style="margin:8px 0 0">${esc(msg)}</div>`;
+  };
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const novo = input.value;
+    if (!NUMERO_RM_RE.test(novo)) return erro("Use letras, números, '-', '/' ou '.', começando e terminando com letra ou número.");
+    if (novo === rm.numero) return abrirDetalhe(rm.id, aoMudar);
+    form.querySelector('[type="submit"]').disabled = true;
+    try {
+      await api("PATCH", `/api/rms/${rm.id}/numero`, { numero: novo });
+      toast(`Número alterado de ${rm.numero} para ${novo}.`, "ok");
+      aoMudar?.();
+      abrirDetalhe(rm.id, aoMudar);
+    } catch (e) {
+      form.querySelector('[type="submit"]').disabled = false;
+      erro(e.message);
+    }
+  });
+}
+
 async function decidirLogado(rm, aprovar, btn, depois, motivo) {
   if (btn) btn.disabled = true;
   try {
     await api("PATCH", `/api/rms/${rm.id}/${aprovar ? "aprovar" : "reprovar"}`, aprovar ? {} : { motivo });
-    toast(`${rm.numero} ${aprovar ? "aprovada" : "reprovada"}. Solicitante notificado.`, aprovar ? "ok" : "");
+    toast(`${rm.numero} ${aprovar ? "aprovada" : "negada"}. Solicitante notificado.`, aprovar ? "ok" : "");
     depois?.();
     return true;
   } catch (e) {
@@ -445,13 +643,13 @@ function pedirMotivo(rm, confirmar) {
   document.body.insertAdjacentHTML("beforeend", `
     ${temVeu ? "" : '<div class="veu"></div>'}
     <form class="modal" novalidate role="dialog" aria-modal="true" aria-labelledby="modal-titulo">
-      <h3 id="modal-titulo">Reprovar ${esc(rm.numero)}</h3>
+      <h3 id="modal-titulo">Negar ${esc(rm.numero)}</h3>
       <p>A justificativa é obrigatória e será enviada ao solicitante.</p>
       <textarea name="motivo" required minlength="5" maxlength="1000" placeholder="Ex.: Material disponível no estoque do setor vizinho."></textarea>
       <div id="modal-erro"></div>
       <div class="acoes" style="margin-top:14px">
         <button type="button" class="btn btn-secundario" id="m-cancelar">Cancelar</button>
-        <button type="submit" class="btn btn-reprovar">Confirmar reprovação</button>
+        <button type="submit" class="btn btn-reprovar">Confirmar negativa</button>
       </div>
     </form>`);
   const modal = document.querySelector(".modal");
@@ -478,7 +676,7 @@ async function renderAprovar() {
   const alvo = document.getElementById("conteudo");
   alvo.innerHTML = `
     <div class="titulo-pagina"><div><h2>Aprovar RMs</h2>
-      <p>Fila de requisições pendentes dos setores que você gere, ordenada por urgência.</p></div></div>
+      <p>Requisições pendentes de todos os setores, ordenadas por urgência. Somente o cargo Aprovador decide.</p></div></div>
     <div id="fila" class="fila"><div class="cartao vazio">Carregando…</div></div>`;
   const recarregar = () => renderFila();
   async function renderFila() {
@@ -502,7 +700,7 @@ async function renderAprovar() {
           <button class="link-detalhe" data-acao="ver">Ver itens e histórico</button>
         </div>
         <div class="botoes">
-          <button class="btn btn-reprovar" data-acao="reprovar">Reprovar</button>
+          <button class="btn btn-reprovar" data-acao="reprovar">Negar</button>
           <button class="btn btn-aprovar" data-acao="aprovar">Aprovar</button>
         </div>
       </article>`).join("");
@@ -518,10 +716,10 @@ async function renderAprovar() {
 
 // ------------------------------------------------------------ Página do link do e-mail (token)
 async function renderToken(token) {
-  document.title = "Analisar RM — Sistema de RM";
+  document.title = "Analisar RM — Sistema de RM · Oxbow Brasil";
   const casca = (titulo, corpo) => {
     $app.innerHTML = `<div class="token-pagina">
-      <div class="cab-token"><small>Requisição de Materiais</small><h1>${titulo}</h1></div>
+      <div class="cab-token"><div><small>Oxbow Brasil · Requisição de Materiais</small><h1>${titulo}</h1></div><img src="/static/img/oxbow-simbolo-branco.png" alt="Oxbow Brasil"></div>
       <div class="corpo-token">${corpo}</div></div>`;
   };
   const resultado = (icone, titulo, texto) => casca("Sistema de RM", `<div class="resultado"><div class="icone">${icone}</div>
@@ -540,7 +738,7 @@ async function renderToken(token) {
     <div class="secao">Itens (${rm.itens.length})</div>
     ${tabelaItens(rm.itens)}
     <div class="acoes" style="margin-top:24px">
-      <button class="btn btn-reprovar btn-grande" id="t-reprovar">Reprovar</button>
+      <button class="btn btn-reprovar btn-grande" id="t-reprovar">Negar</button>
       <button class="btn btn-aprovar btn-grande" id="t-aprovar">Aprovar RM</button>
     </div>`);
 
@@ -548,7 +746,7 @@ async function renderToken(token) {
     try {
       await api("POST", `/api/token/${encodeURIComponent(token)}/${aprovar ? "aprovar" : "reprovar"}`, aprovar ? {} : { motivo });
       fecharSobrepostos();
-      resultado(aprovar ? "✅" : "🚫", `${rm.numero} ${aprovar ? "aprovada" : "reprovada"}`,
+      resultado(aprovar ? "✅" : "🚫", `${rm.numero} ${aprovar ? "aprovada" : "negada"}`,
         "O solicitante foi notificado por e-mail. Este link não pode mais ser usado.");
       return true;
     } catch (e) {

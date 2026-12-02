@@ -17,6 +17,7 @@ from pathlib import Path
 from flask import current_app
 
 log = logging.getLogger(__name__)
+LOGO_EMAIL = Path(__file__).parent / "static" / "img" / "oxbow-logo-email.png"
 
 
 def _texto_puro(html: str) -> str:
@@ -26,7 +27,7 @@ def _texto_puro(html: str) -> str:
     return re.sub(r"\n\s*\n+", "\n\n", texto).strip()
 
 
-def enviar(para: str, assunto: str, html: str) -> None:
+def enviar(para: str, assunto: str, html: str, anexos: list[tuple[str, bytes]] | None = None) -> None:
     cfg = current_app.config
     msg = EmailMessage()
     msg["From"] = cfg["SMTP_REMETENTE"]
@@ -35,6 +36,12 @@ def enviar(para: str, assunto: str, html: str) -> None:
     msg["Message-ID"] = make_msgid(domain="rm.local")
     msg.set_content(_texto_puro(html))
     msg.add_alternative(html, subtype="html")
+    if "cid:logo-oxbow" in html:  # logo embutida (aparece mesmo com imagens externas bloqueadas)
+        parte_html = msg.get_payload()[-1]
+        parte_html.add_related(LOGO_EMAIL.read_bytes(), maintype="image", subtype="png",
+                               cid="<logo-oxbow>", filename="oxbow-brasil.png", disposition="inline")
+    for nome, conteudo in anexos or []:
+        msg.add_attachment(conteudo, maintype="application", subtype="pdf", filename=nome)
 
     if not cfg["SMTP_HOST"]:
         pasta = Path(cfg["OUTBOX_DIR"])

@@ -5,12 +5,15 @@
 <p style="font-size:15px;margin:0 0 14px;line-height:1.5;">Sua requisição foi analisada por <strong>{{ rm.aprovador }}</strong>.</p>
 <div style="display:inline-block;padding:8px 14px;border-radius:6px;font-weight:700;font-size:14px;
             background:{{ '#e3f4ea' if aprovada else '#fde8e7' }};color:{{ '#1f7a4d' if aprovada else '#b42318' }};">
-  {{ 'APROVADA' if aprovada else 'REPROVADA' }}
+  {{ 'APROVADA' if aprovada else 'NEGADA' }}
 </div>
+{% if aprovada %}
+<p style="font-size:14px;margin:14px 0 0;line-height:1.5;">O formulário da RM preenchido segue <strong>anexo em PDF</strong> e também pode ser baixado no sistema.</p>
+{% endif %}
 {% if not aprovada and rm.motivo_reprovacao %}
 <p style="font-size:14px;margin:14px 0 0;line-height:1.5;"><strong>Motivo:</strong> {{ rm.motivo_reprovacao }}</p>
 {% endif %}
 {% endblock %}
 {% block acao %}
-<p style="font-size:13px;margin:22px 0 0;"><a href="{{ base_url }}/" style="color:#1d3b53;">Acompanhar no Sistema de RM</a></p>
+<p style="font-size:13px;margin:22px 0 0;"><a href="{{ base_url }}/" style="color:#233f92;">Acompanhar no Sistema de RM</a></p>
 {% endblock %}

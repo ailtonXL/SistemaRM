@@ -9,7 +9,10 @@
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f1f3f5;padding:24px 12px;">
 <tr><td align="center">
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:640px;background:#ffffff;border-radius:8px;overflow:hidden;border:1px solid #dde2e7;">
-  <tr><td style="background:#1d3b53;padding:18px 24px;color:#ffffff;">
+  <tr><td style="padding:18px 24px 14px;background:#ffffff;">
+    <img src="cid:logo-oxbow" alt="Oxbow Brasil" width="96" style="display:block;width:96px;height:auto;border:0;">
+  </td></tr>
+  <tr><td style="background:#233f92;padding:18px 24px;color:#ffffff;">
     <div style="font-size:12px;letter-spacing:.08em;text-transform:uppercase;opacity:.75;">Requisição de Materiais</div>
     <div style="font-size:22px;font-weight:700;margin-top:2px;">{{ rm.numero }}</div>
   </td></tr>
@@ -37,6 +40,7 @@
 
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;font-size:13px;">
       <tr style="background:#f5f7fa;">
+        <th align="left" style="padding:8px;border-bottom:1px solid #dde2e7;">Código</th>
         <th align="left" style="padding:8px;border-bottom:1px solid #dde2e7;">Material</th>
         <th align="right" style="padding:8px;border-bottom:1px solid #dde2e7;">Qtd.</th>
         <th align="left" style="padding:8px;border-bottom:1px solid #dde2e7;">Un.</th>
@@ -44,7 +48,8 @@
       </tr>
       {% for item in rm.itens %}
       <tr>
-        <td style="padding:8px;border-bottom:1px solid #eef1f4;">{% if item.codigo %}<span style="color:#52606d;">{{ item.codigo }} · </span>{% endif %}{{ item.descricao }}</td>
+        <td style="padding:8px;border-bottom:1px solid #eef1f4;font-weight:700;color:#233f92;white-space:nowrap;">{{ item.codigo or "—" }}</td>
+        <td style="padding:8px;border-bottom:1px solid #eef1f4;">{{ item.descricao }}</td>
         <td align="right" style="padding:8px;border-bottom:1px solid #eef1f4;">{{ fmt_qtd(item.quantidade) }}</td>
         <td style="padding:8px;border-bottom:1px solid #eef1f4;">{{ item.unidade }}</td>
         <td style="padding:8px;border-bottom:1px solid #eef1f4;color:#52606d;">{{ item.finalidade or "—" }}</td>
@@ -56,7 +61,7 @@
     {% block acao %}{% endblock %}
   </td></tr>
   <tr><td style="padding:14px 24px;background:#f5f7fa;font-size:12px;color:#7b8794;">
-    Mensagem automática do Sistema de RM. Não responda este e-mail.
+    Oxbow Brasil · Mensagem automática do Sistema de RM. Não responda este e-mail.
   </td></tr>
 </table>
 </td></tr>

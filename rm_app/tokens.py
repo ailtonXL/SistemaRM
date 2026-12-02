@@ -9,7 +9,8 @@ from .servicos import ErroNegocio, carregar_rm, decidir, validar_token
 bp = Blueprint("token", __name__, url_prefix="/api/token")
 
 _CAMPOS_PUBLICOS = ("numero", "criado_em", "data_necessidade", "solicitante", "setor", "centro_custo",
-                    "urgencia", "status", "observacao", "itens", "qtd_itens")
+                    "urgencia", "status", "observacao", "itens", "qtd_itens", "tipo", "numero_os",
+                    "numero_po", "aplicacao", "local", "maquina", "equipamento")
 
 
 @bp.errorhandler(ErroNegocio)
@@ -22,7 +23,11 @@ def _contexto(token: str):
     rm = carregar_rm(t["requisicao_id"])
     if rm["status"] != "pendente":
         raise ErroNegocio("Esta RM já foi decidida.", 410)
-    gestor = get_db().execute("SELECT nome FROM usuarios WHERE id = ?", (t["destinatario_id"],)).fetchone()
+    gestor = get_db().execute(
+        "SELECT nome FROM usuarios WHERE id = ? AND ativo = 1 AND perfil = 'aprovador'", (t["destinatario_id"],)
+    ).fetchone()
+    if gestor is None:  # perdeu o cargo de Aprovador depois que o e-mail foi enviado
+        raise ErroNegocio("Somente usuários com cargo de Aprovador podem decidir RMs.", 403)
     return t, rm, gestor
 
 
